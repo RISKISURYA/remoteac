@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Daikin AC Controller</title>
+  <script src="https://unpkg.com/paho-mqtt@1.0.4/paho-mqtt.js"></script>
+  <style>
+    :root {
+      --bg: #0f0c29;
+      --bg2: #24243e;
+      --accent: #3a4a8e;
+      --off: #ff416c;
+      --fan1: #553c9a;
+      --fan2: #553c9a;
+      --fan3: #553c9a;
+      --fan4: #553c9a;
+      --fan5: #553c9a;
+      --text: #e0e0ff;
+      --card: #1a1a2e;
+    }
+    * {
+      margin: 0; padding: 0; box-sizing: border-box;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+    }
+    body {
+      background: linear-gradient(135deg, var(--bg), var(--bg2));
+      color: var(--text);
+      min-height: 100vh;
+      padding: 20px;
+    }
+    .container {
+      max-width: 500px;
+      margin: 0 auto;
+    }
+    header {
+      text-align: center;
+      margin: 20px 0 30px;
+    }
+    h1 {
+      font-size: 2.2rem;
+      background: linear-gradient(90deg, #ff416c, #ff4b2b);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      margin-bottom: 8px;
+    }
+    .status {
+      font-size: 0.95rem;
+      opacity: 0.8;
+    }
+    .card {
+      background: var(--card);
+      border-radius: 16px;
+      padding: 20px;
+      margin-bottom: 20px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.3);
+      transition: transform 0.3s ease;
+    }
+    .card:hover {
+      transform: translateY(-4px);
+    }
+    .card h2 {
+      font-size: 1.3rem;
+      margin-bottom: 16px;
+      color: #ff416c;
+    }
+    .row {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+    .btn {
+      flex: 1;
+      min-width: 70px;
+      padding: 12px 8px;
+      border: none;
+      border-radius: 12px;
+      font-weight: bold;
+      cursor: pointer;
+      transition: all 0.2s;
+      color: white;
+      background: var(--accent);
+    }
+    .btn-off { 
+      background: var(--off); 
+    }
+    .btn.active { 
+      opacity: 0.9; 
+      transform: scale(1.02); 
+    }
+
+    .temp-display {
+      text-align: center;
+      font-size: 1.4rem;
+      margin-top: 8px;
+      font-weight: bold;
+    }
+    input[type="range"] {
+      width: 100%;
+      height: 8px;
+      background: #333;
+      border-radius: 4px;
+      outline: none;
+      -webkit-appearance: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: #ff416c;
+      cursor: pointer;
+    }
+
+    footer {
+      text-align: center;
+      margin-top: 30px;
+      font-size: 0.85rem;
+      opacity: 0.7;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Daikin AC Controller</h1>
+      <div class="status" id="connStatus">Connecting...</div>
+    </header>
+
+    <!-- Power: Hanya OFF -->
+    <div class="card">
+      <h2>Power</h2>
+      <div class="row">
+        <button class="btn btn-off" onclick="sendPower(false)">OFF</button>
+      </div>
+    </div>
+
+    <!-- Mode -->
+    <div class="card">
+      <h2>Mode</h2>
+      <div class="row">
+        <button class="btn" onclick="sendMode('FAN')">FAN</button>
+        <button class="btn" onclick="sendMode('COOL')">COOL</button>
+      </div>
+      <div class="row">
+        <button class="btn" onclick="sendMode('DRY')">DRY</button>
+        <button class="btn" onclick="sendMode('HEAT')">HEAT</button>
+      </div>
+    </div>
+
+    <!-- Temperature -->
+    <div class="card">
+      <h2>Temperature</h2>
+      <input type="range" id="tempSlider" min="18" max="32" value="25" oninput="updateTemp(this.value)">
+      <div class="temp-display" id="tempValue">25°C</div>
+    </div>
+
+    <!-- Fan Speed: 5 pilihan -->
+    <div class="card">
+      <h2>Fan Speed</h2>
+      <div class="row">
+        <button class="btn" onclick="sendFan(1)">Min</button>
+        <button class="btn" onclick="sendFan(2)">Low</button>
+        <button class="btn" onclick="sendFan(3)">Med</button>
+      </div>
+      <div class="row">
+        <button class="btn" onclick="sendFan(4)">High</button>
+        <button class="btn" style="background:#00c9ff" onclick="sendFan(5)">Auto</button>
+      </div>
+    </div>
+
+    <!-- Swing -->
+    <div class="card">
+      <h2>Swing</h2>
+      <div class="row">
+        <button class="btn" onclick="sendSwing(false)">OFF</button>
+        <button class="btn" onclick="sendSwing(true)">ON</button>
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    Connected to: broker.hivemq.com • Topic: ac/daikin/...
+  </footer>
+
+  <script>
+    const TOPIC_PREFIX = "ac/daikin";
+    const CLIENT_ID = "WebClient-" + Math.random().toString(36).substr(2, 9);
+    let mqttClient;
+
+    function initMQTT() {
+      const statusEl = document.getElementById('connStatus');
+      mqttClient = new Paho.MQTT.Client("broker.hivemq.com", 8884, "/mqtt", CLIENT_ID);
+
+      mqttClient.onConnectionLost = (responseObject) => {
+        if (responseObject.errorCode !== 0) {
+          statusEl.textContent = "⚠️ Disconnected. Retrying...";
+          setTimeout(initMQTT, 3000);
+        }
+      };
+
+      mqttClient.onMessageArrived = (message) => {
+        console.log("RX:", message.destinationName, message.payloadString);
+      };
+
+      const connectOptions = {
+        onSuccess: () => {
+          statusEl.textContent = "✅ Connected";
+          subscribeAll();
+        },
+        onFailure: (err) => {
+          statusEl.textContent = "❌ Connection failed";
+          setTimeout(initMQTT, 3000);
+        },
+        timeout: 3
+      };
+
+      try {
+        mqttClient.connect(connectOptions);
+      } catch (e) {
+        statusEl.textContent = "💥 Browser MQTT error";
+        console.error(e);
+      }
+    }
+
+    function subscribeAll() {
+      const topics = ["Power", "Mode", "Temperature", "FanSpeed", "Swing"];
+      topics.forEach(t => mqttClient.subscribe(`${TOPIC_PREFIX}/${t}`));
+    }
+
+    function publish(topic, payload, retain = true) {
+      if (!mqttClient || !mqttClient.isConnected()) return;
+      const message = new Paho.MQTT.Message(String(payload));
+      message.destinationName = `${TOPIC_PREFIX}/${topic}`;
+      message.retained = retain;
+      mqttClient.send(message);
+      console.log("TX:", topic, payload);
+    }
+
+    // Controls
+    function sendPower(on) {
+      publish("Power", on ? "true" : "false");
+    }
+
+    function sendMode(mode) {
+      publish("Mode", mode);
+    }
+
+    function updateTemp(val) {
+      document.getElementById('tempValue').textContent = val + "°C";
+      publish("Temperature", val);
+    }
+
+    function sendFan(level) {
+      // Kirim sebagai angka 1–5 (sesuai library Daikin)
+      publish("FanSpeed", level);
+    }
+
+    function sendSwing(enabled) {
+      publish("Swing", enabled ? "ENABLED" : "DISABLED");
+    }
+
+    window.onload = () => {
+      initMQTT();
+    };
+  </script>
+</body>
+</html>
